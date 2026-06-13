@@ -3,7 +3,7 @@ from apifairy import authenticate, body, response, other_responses
 
 from api import db
 from api.models import User, Post
-from api.schemas import PostSchema
+from api.schemas import PostSchema, EmptySchema
 from api.auth import token_auth
 from api.decorators import paginated_response
 from api.schemas import DateTimePaginationSchema
@@ -96,3 +96,60 @@ def feed():
     """Retrieve the user's post feed"""
     user = token_auth.current_user()
     return user.followed_posts_select()
+
+
+@posts.route('/me/bookmarks', methods=['GET'])
+@authenticate(token_auth)
+@paginated_response(posts_schema, order_by=Post.timestamp,
+                    order_direction='desc',
+                    pagination_schema=DateTimePaginationSchema)
+def my_bookmarks():
+    """Retrieve the bookmarked posts of the logged in user"""
+    user = token_auth.current_user()
+    return user.bookmarked_posts_select()
+
+
+@posts.route('/me/bookmarks/<int:id>', methods=['GET'])
+@authenticate(token_auth)
+@response(EmptySchema, status_code=204,
+          description='Post is bookmarked.')
+@other_responses({404: 'Post is not bookmarked'})
+def is_bookmarked(id):
+    """Check if a post is bookmarked"""
+    user = token_auth.current_user()
+    post = db.session.get(Post, id) or abort(404)
+    if not user.is_bookmarking(post):
+        abort(404)
+    return {}
+
+
+@posts.route('/me/bookmarks/<int:id>', methods=['POST'])
+@authenticate(token_auth)
+@response(EmptySchema, status_code=204,
+          description='Post bookmarked successfully.')
+@other_responses({404: 'Post not found', 409: 'Post already bookmarked.'})
+def bookmark(id):
+    """Bookmark a post"""
+    user = token_auth.current_user()
+    post = db.session.get(Post, id) or abort(404)
+    if user.is_bookmarking(post):
+        abort(409)
+    user.bookmark(post)
+    db.session.commit()
+    return {}
+
+
+@posts.route('/me/bookmarks/<int:id>', methods=['DELETE'])
+@authenticate(token_auth)
+@response(EmptySchema, status_code=204,
+          description='Post unbookmarked successfully.')
+@other_responses({404: 'Post not found', 409: 'Post is not bookmarked.'})
+def unbookmark(id):
+    """Unbookmark a post"""
+    user = token_auth.current_user()
+    post = db.session.get(Post, id) or abort(404)
+    if not user.is_bookmarking(post):
+        abort(409)
+    user.unbookmark(post)
+    db.session.commit()
+    return {}

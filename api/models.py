@@ -28,6 +28,13 @@ followers = sa.Table(
     sa.Column('followed_id', sa.ForeignKey('users.id'), primary_key=True)
 )
 
+bookmarks = sa.Table(
+    'bookmarks',
+    Model.metadata,
+    sa.Column('user_id', sa.ForeignKey('users.id'), primary_key=True),
+    sa.Column('post_id', sa.ForeignKey('posts.id'), primary_key=True)
+)
+
 
 class Token(Model):
     __tablename__ = 'tokens'
@@ -110,12 +117,23 @@ class User(Updateable, Model):
         primaryjoin=(followers.c.followed_id == id),
         secondaryjoin=(followers.c.follower_id == id),
         back_populates='following')
+    bookmarked_posts: so.WriteOnlyMapped['Post'] = so.relationship(
+        secondary=bookmarks,
+        primaryjoin=(bookmarks.c.user_id == id),
+        secondaryjoin=(bookmarks.c.post_id == id),
+        back_populates='bookmarked_by',
+        passive_deletes=True)
 
     def followed_posts_select(self):
         Author = so.aliased(User)
         return Post.select().join(Post.author.of_type(Author)).join(
             Author.followers, isouter=True).group_by(Post).where(
                 sa.or_(Post.author == self, User.id == self.id))
+
+    def bookmarked_posts_select(self):
+        return Post.select().join(
+            bookmarks, bookmarks.c.post_id == Post.id).where(
+                bookmarks.c.user_id == self.id)
 
     def __repr__(self):  # pragma: no cover
         return '<User {}>'.format(self.username)
@@ -213,6 +231,22 @@ class User(Updateable, Model):
             User.id == self.id, User.following.contains(
                 user))).one_or_none() is not None
 
+    def bookmark(self, post):
+        if not self.is_bookmarking(post):
+            db.session.execute(bookmarks.insert().values(
+                user_id=self.id, post_id=post.id))
+
+    def unbookmark(self, post):
+        if self.is_bookmarking(post):
+            db.session.execute(bookmarks.delete().where(
+                bookmarks.c.user_id == self.id,
+                bookmarks.c.post_id == post.id))
+
+    def is_bookmarking(self, post):
+        return db.session.scalar(sa.select(sa.exists().where(
+            bookmarks.c.user_id == self.id,
+            bookmarks.c.post_id == post.id)))
+
 
 class Post(Updateable, Model):
     __tablename__ = 'posts'
@@ -225,6 +259,12 @@ class Post(Updateable, Model):
         sa.ForeignKey(User.id), index=True)
 
     author: so.Mapped['User'] = so.relationship(back_populates='posts')
+    bookmarked_by: so.WriteOnlyMapped['User'] = so.relationship(
+        secondary=bookmarks,
+        primaryjoin=(bookmarks.c.post_id == id),
+        secondaryjoin=(bookmarks.c.user_id == id),
+        back_populates='bookmarked_posts',
+        passive_deletes=True)
 
     def __repr__(self):  # pragma: no cover
         return '<Post {}>'.format(self.text)

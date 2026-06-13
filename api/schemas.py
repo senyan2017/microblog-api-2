@@ -126,6 +126,13 @@ class PostSchema(ma.SQLAlchemySchema):
         min=1, max=280))
     timestamp = ma.auto_field(dump_only=True)
     author = ma.Nested(UserSchema, dump_only=True)
+    bookmarked = ma.Method('get_bookmarked', dump_only=True)
+
+    def get_bookmarked(self, post):
+        user = token_auth.current_user()
+        if user is None:
+            return False
+        return user.is_bookmarking(post)
 
     @post_dump
     def fix_datetimes(self, data, **kwargs):
