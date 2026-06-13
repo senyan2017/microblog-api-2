@@ -29,6 +29,16 @@ followers = sa.Table(
 )
 
 
+favorites = sa.Table(
+    'favorites',
+    Model.metadata,
+    sa.Column('user_id', sa.ForeignKey('users.id', ondelete='CASCADE'),
+              primary_key=True),
+    sa.Column('post_id', sa.ForeignKey('posts.id', ondelete='CASCADE'),
+              primary_key=True)
+)
+
+
 class Token(Model):
     __tablename__ = 'tokens'
 
@@ -110,6 +120,9 @@ class User(Updateable, Model):
         primaryjoin=(followers.c.followed_id == id),
         secondaryjoin=(followers.c.follower_id == id),
         back_populates='following')
+    favorited: so.WriteOnlyMapped['Post'] = so.relationship(
+        secondary=favorites, back_populates='favoriters',
+        passive_deletes=True)
 
     def followed_posts_select(self):
         Author = so.aliased(User)
@@ -213,6 +226,22 @@ class User(Updateable, Model):
             User.id == self.id, User.following.contains(
                 user))).one_or_none() is not None
 
+    def favorite(self, post):
+        if not self.has_favorited(post):
+            db.session.execute(favorites.insert().values(
+                user_id=self.id, post_id=post.id))
+
+    def unfavorite(self, post):
+        if self.has_favorited(post):
+            db.session.execute(favorites.delete().where(
+                favorites.c.user_id == self.id,
+                favorites.c.post_id == post.id))
+
+    def has_favorited(self, post):
+        return db.session.scalars(User.select().where(
+            User.id == self.id, User.favorited.contains(
+                post))).one_or_none() is not None
+
 
 class Post(Updateable, Model):
     __tablename__ = 'posts'
@@ -225,6 +254,9 @@ class Post(Updateable, Model):
         sa.ForeignKey(User.id), index=True)
 
     author: so.Mapped['User'] = so.relationship(back_populates='posts')
+    favoriters: so.WriteOnlyMapped['User'] = so.relationship(
+        secondary=favorites, back_populates='favorited',
+        passive_deletes=True)
 
     def __repr__(self):  # pragma: no cover
         return '<Post {}>'.format(self.text)
